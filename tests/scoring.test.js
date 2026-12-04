@@ -158,3 +158,16 @@ describe('Worker safety off, data breaches count against (2026-11-17)', () => {
     assert.equal(fns[21](clean, DEFAULT_CLIENT_CONTEXT) > 0, true, 'AAPL should score positive');
   });
 });
+
+describe('Political donation transparency paused (2026-12-04)', () => {
+  const ctx = loadContext();
+  test('no company has data on political donation transparency', () => {
+    assert.equal(companies.filter((c) => ctx.questionHasData(19, c, DEFAULT_CLIENT_CONTEXT)).length, 0);
+  });
+  test('rating it 5 instead of 3 does not change a portfolio', () => {
+    const a3 = defaultAnswers();
+    const a5 = { ...a3, 19: 5 };
+    const pick = (a) => ctx.buildPortfolio({ companies }, a, DEFAULT_CLIENT_CONTEXT).holdings.map((h) => h.company.ticker).join(',');
+    assert.equal(pick(a5), pick(a3));
+  });
+});

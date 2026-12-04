@@ -292,7 +292,7 @@ function questionHasData(qid, company, ctx) {
     case 16: return !hasNoData(fieldOf(company, 'weapons_defense_involvement'));
     case 17: return !hasNoData(fieldOf(company, 'adult_entertainment_involvement'));
     case 18: return !hasNoData(fieldOf(company, 'interest_based_financial_products'));
-    case 19: return !hasNoData(fieldOf(company, 'political_donation_transparency'));
+    case 19: return false; // paused 2026-12-04, see politicalDonationAlignment
     case 20: { const f = fieldOf(company, 'countries_of_concern_operations'); return !hasNoData(f) && Array.isArray(f.value); }
     case 21: { const f = fieldOf(company, 'data_privacy_practices'); return !hasNoData(f) && typeof f.value === 'object' && typeof f.value.item_1_05_incident_count === 'number'; }
     case 22: return true; // domestic HQ -- hq_country is always populated, real identity data
@@ -600,11 +600,15 @@ function interestBasedFinanceAlignment(company) {
   return booleanFieldAlignment(company, 'interest_based_financial_products', -1);
 }
 
-function politicalDonationAlignment(company) {
-  const f = fieldOf(company, 'political_donation_transparency');
-  if (hasNoData(f)) return 0;
-  const raw = f.value === 'Disclosed' ? 1 : f.value === 'Partial' ? 0.5 : 0;
-  return raw * confidenceWeight(f.confidence);
+// Q19: paused 2026-12-04. The field is "Disclosed" for every company that
+// runs a corporate political action committee registered with the FEC, and
+// "no data" for every company that doesn't -- so it measured having a PAC,
+// not how openly a company discloses political spending. Scoring it steered
+// clients who care about transparency toward companies that donate through
+// a PAC. questionHasData(19) is false, so a rating on it is left out of the
+// client's weighting until a real disclosure rating replaces it.
+function politicalDonationAlignment() {
+  return 0;
 }
 
 function countriesOfConcernAlignment(company) {
