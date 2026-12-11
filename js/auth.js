@@ -1019,6 +1019,7 @@ const TERMS_OF_SERVICE_HTML = `
   <h3>5. Your Data</h3>
   <p>If you create an account, we store the email address you provide and the data you choose to save — your questionnaire answers, saved portfolios, and watchlist. We use this only to provide the account features themselves (saving, loading, and displaying your own data back to you). We don't sell your data.</p>
   <p>If you use the "Share My Results" feature, a public link is created containing a summary of that specific result (risk profile, top priorities, and a list of holdings with match tier). Anyone with that link can view it. This is separate from, and does not require, an account.</p>
+  <p>If you rate your results with the Love, Like, or Dislike buttons, we save that rating along with a summary of the result it's about (risk profile, top priorities, and holdings with match tier) and any optional comment you add. It isn't linked to your account or identity, isn't public, and is used only to improve how TrueNorth builds portfolios.</p>
 
   <h3>6. Acceptable Use</h3>
   <p>You agree not to misuse the Service — including attempting to access another user's account or data, interfering with the Service's normal operation, or using automated means to scrape or overload it.</p>
@@ -1602,6 +1603,54 @@ async function createSharedResult({ riskProfile, topPriorities, holdings }) {
     createdAt: firebase.firestore.FieldValue.serverTimestamp(),
   });
   return doc.id;
+}
+
+// --- Results feedback (Love / Like / Dislike) -------------------------------
+// The buttons at the end of the Results screen. Like sharing, no account is
+// needed. Each vote is one document in resultsFeedback/{id} holding the vote,
+// the portfolio it was about (ticker/name/sector/tier per holding -- the same
+// summary a share link stores), the visitor's top priorities and risk
+// profile, and which site version produced it. Never the full survey
+// answers, and never anything that identifies the visitor. Visitors can only
+// create a vote and then change its rating or add a comment; nobody can read
+// the collection from the site. The owner reads it in the Firebase console.
+// See firestore.rules.
+const FEEDBACK_RATINGS = ['love', 'like', 'dislike'];
+const FEEDBACK_COMMENT_MAX = 500;
+
+function resultsFeedbackCollection() {
+  return firebaseDb.collection('resultsFeedback');
+}
+
+async function createResultsFeedback({ rating, riskProfile, topPriorities, holdings, manuallyEdited }) {
+  if (!firebaseReady) throw new Error('Feedback is unavailable right now.');
+  if (!FEEDBACK_RATINGS.includes(rating)) throw new Error('Unknown rating.');
+  const doc = await resultsFeedbackCollection().add({
+    rating,
+    riskProfile,
+    topPriorities: topPriorities.slice(0, 25),
+    holdings: holdings.slice(0, 20).map((entry) => ({
+      ticker: entry.company.ticker,
+      name: entry.company.name,
+      sector: entry.company.sector,
+      tier: entry.tier,
+    })),
+    manuallyEdited: !!manuallyEdited,
+    version: typeof DATASET_CACHE_BUST === 'string' ? DATASET_CACHE_BUST : '',
+    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+  });
+  return doc.id;
+}
+
+async function updateResultsFeedback(feedbackId, { rating, comment }) {
+  if (!firebaseReady) throw new Error('Feedback is unavailable right now.');
+  const fields = { updatedAt: firebase.firestore.FieldValue.serverTimestamp() };
+  if (rating !== undefined) {
+    if (!FEEDBACK_RATINGS.includes(rating)) throw new Error('Unknown rating.');
+    fields.rating = rating;
+  }
+  if (comment !== undefined) fields.comment = String(comment).slice(0, FEEDBACK_COMMENT_MAX);
+  await resultsFeedbackCollection().doc(feedbackId).update(fields);
 }
 
 const sharedResultViewState = {

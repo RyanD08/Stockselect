@@ -171,3 +171,13 @@ describe('Political donation transparency paused (2026-12-04)', () => {
     assert.equal(pick(a5), pick(a3));
   });
 });
+
+describe('Results feedback rules (2026-12-11)', () => {
+  test('Firestore rules let visitors write feedback but never read it', () => {
+    const rules = fs.readFileSync(path.join(REPO_ROOT, 'firestore.rules'), 'utf8');
+    const block = rules.slice(rules.indexOf('match /resultsFeedback/{feedbackId}'), rules.indexOf('// Default-deny'));
+    assert.equal(block.includes('allow read, delete: if false;'), true);
+    assert.equal(block.includes("rating in ['love', 'like', 'dislike']"), true);
+    assert.equal(block.includes('comment.size() <= 500'), true);
+  });
+});

@@ -56,6 +56,19 @@
 //   saved under an earlier design isn't locked out of their own old data --
 //   safe to remove once you've confirmed nothing still depends on them.
 //
+//   resultsFeedback/{feedbackId}             — CURRENT (2026-12-11): one doc per Love/Like/Dislike vote
+//                                              from the end of the Results screen (see
+//                                              createResultsFeedback/updateResultsFeedback in
+//                                              auth.js). Holds { rating, riskProfile, topPriorities,
+//                                              holdings: [{ticker,name,sector,tier}], manuallyEdited,
+//                                              version, createdAt } plus, once changed, updatedAt and
+//                                              an optional comment (max 500 chars). No account needed
+//                                              and nothing identifying the visitor. Visitors can only
+//                                              create a vote and then change its rating or add a
+//                                              comment -- they can't read, list, or delete any vote.
+//                                              The owner reads them in the Firebase console, which
+//                                              isn't subject to these rules.
+//
 //   shared/{shareId}                          — CURRENT (2026-08-25): public, permanent snapshots
 //                                              created by the Results screen's "Share My Results"
 //                                              button (see createSharedResult in auth.js).
@@ -161,6 +174,32 @@ service cloud.firestore {
                     && request.resource.data.holdings.size() <= 20
                     && request.resource.data.createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // Results feedback (Love / Like / Dislike) -- see the data-model note at
+    // the top of this file. Write-only from the site: create a vote with
+    // exactly the fields the app writes and a server timestamp, then change
+    // only its rating and/or add a comment. No get, list, or delete, so one
+    // visitor can never read another's feedback.
+    match /resultsFeedback/{feedbackId} {
+      allow create: if request.resource.data.keys().hasOnly(['rating', 'riskProfile', 'topPriorities', 'holdings', 'manuallyEdited', 'version', 'createdAt'])
+                    && request.resource.data.keys().hasAll(['rating', 'riskProfile', 'topPriorities', 'holdings', 'manuallyEdited', 'version', 'createdAt'])
+                    && request.resource.data.rating in ['love', 'like', 'dislike']
+                    && request.resource.data.riskProfile in ['Conservative', 'Balanced', 'Growth']
+                    && request.resource.data.topPriorities is list
+                    && request.resource.data.topPriorities.size() <= 25
+                    && request.resource.data.holdings is list
+                    && request.resource.data.holdings.size() <= 20
+                    && request.resource.data.manuallyEdited is bool
+                    && request.resource.data.version is string
+                    && request.resource.data.version.size() <= 40
+                    && request.resource.data.createdAt == request.time;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating', 'comment', 'updatedAt'])
+                    && request.resource.data.rating in ['love', 'like', 'dislike']
+                    && (!('comment' in request.resource.data)
+                        || (request.resource.data.comment is string && request.resource.data.comment.size() <= 500))
+                    && request.resource.data.updatedAt == request.time;
+      allow read, delete: if false;
     }
 
     // Default-deny: anything not matched above (including the bare

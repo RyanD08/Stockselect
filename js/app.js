@@ -17,6 +17,7 @@ const state = {
   confirmingRemoveTicker: null, // ticker currently showing its "remove this holding?" inline prompt on Results, or null
   saveResultState: { status: 'idle', errorMessage: null }, // 'idle' | 'saving' | 'saved' | 'error' — the Results screen's "Save My Portfolio" control (see auth.js for the actual save)
   shareResultState: { status: 'idle', url: null, errorMessage: null }, // 'idle' | 'sharing' | 'shared' | 'error' — the Results screen's "Share My Results" control (see createSharedResult in auth.js)
+  resultsFeedback: freshResultsFeedbackState(), // the Love / Like / Dislike buttons at the end of Results (see renderResultsFeedbackSection)
   hasPersonalizedAnswers: false, // true once this session has real answers to score against: finished the survey (set below) or loaded a saved portfolio (see auth.js loadPortfolioIntoResults) — read by ticker-tester.js
   answers: {},
   homeCountry: 'United States',
@@ -594,6 +595,151 @@ function renderShareResultsControl() {
   `;
 }
 
+// --- Results feedback: Love / Like / Dislike --------------------------------
+// One vote per portfolio shown. `key` is the portfolio the vote is about (its
+// tickers in order), so editing answers or removing a holding produces a new
+// portfolio and the buttons start fresh. Clicking a different button on the
+// same portfolio changes the saved rating instead of adding a second vote.
+// Saving lives in auth.js (createResultsFeedback / updateResultsFeedback).
+const RESULTS_FEEDBACK_OPTIONS = [
+  { rating: 'love', label: 'Love these results' },
+  { rating: 'like', label: 'Like these results' },
+  { rating: 'dislike', label: 'Dislike these results' },
+];
+
+function freshResultsFeedbackState() {
+  return {
+    key: null,
+    docId: null,
+    rating: null,
+    status: 'idle', // 'idle' | 'saving' | 'saved' | 'error'
+    errorMessage: null,
+    comment: '',
+    commentStatus: 'idle', // 'idle' | 'sending' | 'sent' | 'error'
+    commentError: null,
+  };
+}
+
+function resultsFeedbackKey(holdings) {
+  return holdings.map((entry) => entry.company.ticker).join(',');
+}
+
+function renderResultsFeedbackSection(holdings) {
+  if (typeof firebaseReady === 'undefined' || !firebaseReady || holdings.length === 0) return '';
+  const key = resultsFeedbackKey(holdings);
+  if (state.resultsFeedback.key !== key) state.resultsFeedback = { ...freshResultsFeedbackState(), key };
+  const fb = state.resultsFeedback;
+  const busy = fb.status === 'saving';
+
+  const buttons = RESULTS_FEEDBACK_OPTIONS.map(
+    (opt) => `
+      <button type="button" class="btn results-feedback-btn ${fb.rating === opt.rating ? 'selected' : ''}"
+        data-feedback-rating="${opt.rating}" aria-pressed="${fb.rating === opt.rating}" ${busy ? 'disabled' : ''}>
+        ${escapeHtml(opt.label)}
+      </button>`
+  ).join('');
+
+  let followUp = fb.errorMessage ? `<p class="error-text results-feedback-message">${escapeHtml(fb.errorMessage)}</p>` : '';
+  if (fb.status === 'saved' && fb.commentStatus === 'sent') {
+    followUp += '<p class="results-feedback-message">Thanks, your comment was sent.</p>';
+  } else if (fb.status === 'saved') {
+    followUp += `
+      <p class="results-feedback-message">Thanks, your feedback was saved. You can change it any time by picking another option.</p>
+      <label for="results-feedback-comment" class="results-feedback-comment-label">Anything you'd change? (optional)</label>
+      <textarea id="results-feedback-comment" class="results-feedback-comment" maxlength="${FEEDBACK_COMMENT_MAX}" rows="3"
+        placeholder="For example: a company you didn't expect, or one you wanted to see">${escapeHtml(fb.comment)}</textarea>
+      <div class="results-feedback-comment-row">
+        <span class="muted results-feedback-count" id="results-feedback-count">${fb.comment.length}/${FEEDBACK_COMMENT_MAX}</span>
+        <button type="button" id="results-feedback-comment-btn" class="btn btn-primary" ${fb.commentStatus === 'sending' ? 'disabled' : ''}>
+          ${fb.commentStatus === 'sending' ? 'Sending…' : 'Send Comment'}
+        </button>
+      </div>
+      ${fb.commentStatus === 'error' ? `<p class="error-text results-feedback-message">${escapeHtml(fb.commentError)}</p>` : ''}
+    `;
+  }
+
+  return `
+    <div class="results-feedback" aria-labelledby="results-feedback-title">
+      <h2 id="results-feedback-title">How do you feel about these results?</h2>
+      <div class="results-feedback-buttons" role="group" aria-label="Rate these results">${buttons}</div>
+      <div aria-live="polite">${followUp}</div>
+    </div>
+  `;
+}
+
+function wireResultsFeedback({ riskProfile, topPriorities, holdings }) {
+  document.querySelectorAll('[data-feedback-rating]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const rating = btn.dataset.feedbackRating;
+      const fb = state.resultsFeedback;
+      if (fb.status === 'saving' || (fb.rating === rating && fb.status === 'saved')) return;
+      const previous = { rating: fb.rating, status: fb.docId ? 'saved' : 'idle' };
+      state.resultsFeedback = { ...fb, rating, status: 'saving', errorMessage: null };
+      renderInPlace();
+      try {
+        if (fb.docId) {
+          await updateResultsFeedback(fb.docId, { rating }); // js/auth.js
+        } else {
+          const docId = await createResultsFeedback({
+            rating,
+            riskProfile,
+            topPriorities: topPriorities.map((q) => q.short),
+            holdings,
+            manuallyEdited: !!state.manualPortfolioTickers,
+          }); // js/auth.js
+          state.resultsFeedback.docId = docId;
+        }
+        state.resultsFeedback = { ...state.resultsFeedback, status: 'saved' };
+        logAnalyticsEvent('results_feedback', { rating }); // js/firebase-config.js
+      } catch (err) {
+        // A failed first vote leaves nothing saved; a failed change keeps the
+        // earlier vote, which is still saved.
+        console.error('results feedback failed:', err);
+        state.resultsFeedback = {
+          ...state.resultsFeedback,
+          rating: previous.rating,
+          status: previous.status === 'saved' ? 'saved' : 'idle',
+          errorMessage: describeFirestoreError(err, 'Could not save your feedback'),
+        };
+      }
+      renderInPlace();
+    });
+  });
+
+  const commentEl = document.getElementById('results-feedback-comment');
+  if (commentEl) {
+    commentEl.addEventListener('input', () => {
+      state.resultsFeedback.comment = commentEl.value;
+      const countEl = document.getElementById('results-feedback-count');
+      if (countEl) countEl.textContent = `${commentEl.value.length}/${FEEDBACK_COMMENT_MAX}`;
+    });
+  }
+
+  const commentBtn = document.getElementById('results-feedback-comment-btn');
+  if (commentBtn) {
+    commentBtn.addEventListener('click', async () => {
+      const fb = state.resultsFeedback;
+      const comment = fb.comment.trim();
+      if (!comment || !fb.docId) return;
+      state.resultsFeedback = { ...fb, commentStatus: 'sending', commentError: null };
+      renderInPlace();
+      try {
+        await updateResultsFeedback(fb.docId, { comment }); // js/auth.js
+        state.resultsFeedback = { ...state.resultsFeedback, commentStatus: 'sent' };
+        logAnalyticsEvent('results_feedback_comment', { rating: fb.rating }); // js/firebase-config.js
+      } catch (err) {
+        console.error('results feedback comment failed:', err);
+        state.resultsFeedback = {
+          ...state.resultsFeedback,
+          commentStatus: 'error',
+          commentError: describeFirestoreError(err, 'Could not send your comment'),
+        };
+      }
+      renderInPlace();
+    });
+  }
+}
+
 // Draws the next-best qualified replacement(s) from `pool` (the same
 // ranked list buildPortfolio() itself fills from) until
 // state.manualPortfolioTickers reaches MAX_PORTFOLIO_SIZE or the pool has
@@ -733,6 +879,8 @@ function renderResults() {
           .join('')}
       </div>
 
+      ${renderResultsFeedbackSection(holdings)}
+
       <div class="nav-row">
         <button class="btn btn-secondary edit-answers-btn" data-edit-answers>Edit My Answers</button>
         <button id="restart-btn" class="btn btn-secondary">Start Over</button>
@@ -740,6 +888,7 @@ function renderResults() {
     </section>
   `;
 
+  wireResultsFeedback({ riskProfile, topPriorities, holdings });
   renderSectorDonutChartIfPresent(holdings);
   renderValuesProfileChartIfPresent();
 
@@ -967,6 +1116,7 @@ function resetSurveyState() {
   state.confirmingRemoveTicker = null;
   state.saveResultState = { status: 'idle', errorMessage: null };
   state.shareResultState = { status: 'idle', url: null, errorMessage: null };
+  state.resultsFeedback = freshResultsFeedbackState();
   state.hasPersonalizedAnswers = false;
   state.touchedQuestionIds.clear();
   state.reviewExpanded.clear();
@@ -1770,6 +1920,7 @@ const PRIVACY_POLICY_HTML = `
 
   <h3>4. Sharing Your Results Publicly</h3>
   <p>If you use "Share My Results," we create a public snapshot containing your risk profile, top priorities, and holdings (ticker, name, sector, and match tier) -- never your detailed rationale or your actual survey answers. This snapshot isn't linked to your account or identity in any way, and it can't be browsed or listed -- only someone with the exact link can view it. Because it's disconnected from your account, a shared snapshot isn't affected by later deleting your account, and it can't be un-shared once created.</p>
+  <p>If you rate your results with the Love, Like, or Dislike buttons at the end of the Results screen, we save that rating with the same kind of summary (risk profile, top priorities, and holdings with ticker, name, sector, and match tier), the site version that produced it, and any optional comment you choose to add. It's never your full survey answers and isn't linked to your account or identity. Feedback isn't public: only the site owner can read it, and it's used only to improve how TrueNorth builds portfolios. Please don't put personal information in a comment.</p>
 
   <h3>5. Analytics</h3>
   <p>We use Firebase Analytics (also a Google service) to understand overall usage -- things like which pages get visited and which features get used (e.g. that a survey was completed, or a company comparison was run). This is aggregate usage data, not tied to any specific action you take with your saved data.</p>
