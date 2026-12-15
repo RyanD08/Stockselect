@@ -1628,13 +1628,26 @@ h1 .category-icon {
    further down), where a td-level background would band the card instead
    of tinting a table row. */
 @media (min-width: 701px) {
-  .holdings-table tbody tr:nth-child(even) td {
+  /* Striped by holding (row-alt, set in renderHoldingRow) rather than by
+     table row, because an open "Why this holding" panel adds a second row
+     that should share its holding's stripe. */
+  .holdings-table tbody tr.row-alt td {
     background: var(--bg);
   }
 
-  .holdings-table tbody tr:hover td {
+  .holdings-table tbody tr:not(.holding-details-row):hover td {
     background: #efe9da;
   }
+}
+
+/* A holding with its "Why this holding" panel open reads as one block: no
+   rule between the holding row and the panel row beneath it. */
+.results-table tbody tr.details-open td {
+  border-bottom: none;
+}
+
+.results-table tbody tr.holding-details-row td {
+  padding: 0 0.7rem 1rem;
 }
 
 .holding-remove-btn {
@@ -1799,6 +1812,32 @@ h1 .category-icon {
     display: block;
     padding: 0.85rem 1rem;
   }
+
+  /* On phones each holding is a card; an open panel joins the bottom of
+     its holding's card instead of becoming a separate card. */
+  .results-table tr.details-open {
+    margin-bottom: 0;
+    border-bottom: none;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    padding-bottom: 0.4rem;
+  }
+
+  .results-table tr.holding-details-row {
+    border-top: none;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+    padding-top: 0;
+  }
+
+  .results-table tbody tr.holding-details-row td {
+    display: block;
+    padding: 0;
+  }
+
+  .results-table tr.holding-details-row td::before {
+    content: none;
+  }
 }
 
 .tier-badge {
@@ -1912,28 +1951,64 @@ h1 .category-icon {
    all of a row's supporting detail under one toggle instead of the two
    separate always-visible/toggle blocks this used to be split across. */
 .holding-details {
-  margin-top: 0.6rem;
-  padding-top: 0.6rem;
-  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+  border-top: 1px dashed var(--border);
 }
 
 .holding-rationale-text {
   margin: 0 0 0.5rem;
   color: var(--text);
+  max-width: 80ch;
 }
 
+/* The four financial figures sit side by side (2 per row on narrower
+   screens), each as a small label / value / hint tile. */
 .financial-details-list {
-  list-style: none;
-  margin: 0.5rem 0 0;
-  padding: 0.6rem 0.75rem;
-  background: var(--bg);
+  margin: 0.75rem 0 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.6rem;
+  font-size: 0.85rem;
+  color: var(--text);
+}
+
+.financial-metric {
+  background: var(--card-bg);
   border: 1px solid var(--border);
   border-radius: 6px;
-  font-size: 0.82rem;
-  color: var(--text);
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
+  padding: 0.55rem 0.7rem;
+  min-width: 0;
+}
+
+.financial-metric dt {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.financial-metric dd {
+  margin: 0.15rem 0 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.financial-metric-hint {
+  display: block;
+  margin-top: 0.1rem;
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+@media (max-width: 900px) {
+  .financial-details-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .rationale p {

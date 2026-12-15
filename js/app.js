@@ -719,7 +719,7 @@ function renderResults() {
             </tr>
           </thead>
           <tbody>
-            ${holdings.map(renderHoldingRow).join('')}
+            ${holdings.map((entry, index) => renderHoldingRow(entry, index)).join('')}
           </tbody>
         </table>
       </div>
@@ -981,12 +981,14 @@ const TIER_DISPLAY = {
   'Below Values Threshold': { cssKey: 'below-threshold', badgeText: 'Below Values Threshold' },
 };
 
-function renderHoldingRow(entry) {
+// `index` drives the zebra striping (row-alt) by holding rather than by
+// table row, since an opened "Why this holding" panel adds a second row.
+function renderHoldingRow(entry, index = 0) {
   const display = TIER_DISPLAY[entry.tier] || TIER_DISPLAY.Partial;
   const tierClass = `tier-${display.cssKey}`;
-  const rowClass = `row-${display.cssKey}`;
   const ticker = entry.company.ticker;
   const isDetailsOpen = state.expandedFinancialDetails.has(ticker);
+  const rowClass = `row-${display.cssKey}${index % 2 === 1 ? ' row-alt' : ''}`;
 
   // In-page confirmation instead of window.confirm() -- same reasoning as
   // the Delete Portfolio flow (auth.js): a native confirm() dialog can be
@@ -1007,7 +1009,7 @@ function renderHoldingRow(entry) {
   }
 
   return `
-    <tr class="${rowClass}">
+    <tr class="${rowClass}${isDetailsOpen ? ' details-open' : ''}">
       <td data-label="Ticker">${escapeHtml(ticker)}${renderWatchlistToggleButton(ticker)}</td>
       <td data-label="Company">${escapeHtml(entry.company.name)}</td>
       <td data-label="Sector">${escapeHtml(entry.company.sector)}</td>
@@ -1019,26 +1021,34 @@ function renderHoldingRow(entry) {
             ? `<div class="caution-note">⚠ Financial caution: ${entry.cautionFlags.map(escapeHtml).join('; ')}</div>`
             : ''
         }
-        <button type="button" class="financial-toggle-btn" data-ticker="${escapeHtml(ticker)}" aria-expanded="${isDetailsOpen}">
+        <button type="button" class="financial-toggle-btn" data-ticker="${escapeHtml(ticker)}" aria-expanded="${isDetailsOpen}"
+          aria-controls="holding-details-${escapeHtml(ticker)}">
           <span class="financial-toggle-chevron ${isDetailsOpen ? 'open' : ''}">${chevronIcon()}</span>
           Why this holding
         </button>
-        ${isDetailsOpen ? renderHoldingDetails(entry) : ''}
       </td>
       <td data-label="Remove">
         <button type="button" class="holding-remove-btn" data-ticker="${escapeHtml(ticker)}" aria-label="Remove ${escapeHtml(entry.company.name)} from portfolio">&times;</button>
       </td>
     </tr>
+    ${isDetailsOpen ? renderHoldingDetailsRow(entry, rowClass) : ''}
   `;
 }
 
-function renderHoldingDetails(entry) {
+// "Why this holding" opens as its own full-width row under the holding,
+// rather than inside the narrow Rationale column, so the explanation reads
+// across the table and the four financial figures sit side by side.
+function renderHoldingDetailsRow(entry, rowClass) {
   return `
-    <div class="holding-details">
-      <p class="holding-rationale-text">${escapeHtml(entry.rationale)}</p>
-      ${entry.note ? `<p class="partial-note">${escapeHtml(entry.note)}</p>` : ''}
-      ${renderFinancialDetails(entry.company)}
-    </div>
+    <tr class="${rowClass} holding-details-row" id="holding-details-${escapeHtml(entry.company.ticker)}">
+      <td colspan="7">
+        <div class="holding-details">
+          <p class="holding-rationale-text">${escapeHtml(entry.rationale)}</p>
+          ${entry.note ? `<p class="partial-note">${escapeHtml(entry.note)}</p>` : ''}
+          ${renderFinancialDetails(entry.company)}
+        </div>
+      </td>
+    </tr>
   `;
 }
 
@@ -1064,22 +1074,32 @@ function renderFinancialScoreBadge(company) {
 
 function renderFinancialDetails(company) {
   const fm = company.financial_metrics;
-  const peText =
-    fm.pe_ratio === null || fm.pe_ratio === undefined
-      ? 'P/E ratio: not meaningful (company is not currently profitable)'
-      : `P/E ratio: ${fm.pe_ratio} (lower = cheaper relative to earnings)`;
-  const growthText = `Revenue growth: ${fm.revenue_growth_yoy_pct}% year-over-year`;
-  const consensusText = `Analyst consensus: ${fm.analyst_consensus}`;
+  const hasPe = !(fm.pe_ratio === null || fm.pe_ratio === undefined);
+  const hasGrowth = !(fm.revenue_growth_yoy_pct === null || fm.revenue_growth_yoy_pct === undefined);
   const yieldTier = company.dividend_policy && company.dividend_policy.yield_tier;
-  const dividendText = yieldTier ? `Dividend yield: ${yieldTier}` : 'Dividend yield: none (does not currently pay a dividend)';
+  const metrics = [
+    {
+      label: 'P/E ratio',
+      value: hasPe ? String(fm.pe_ratio) : 'Not meaningful',
+      hint: hasPe ? 'Lower = cheaper relative to earnings' : 'Company is not currently profitable',
+    },
+    { label: 'Revenue growth', value: hasGrowth ? `${fm.revenue_growth_yoy_pct}%` : 'Not available', hint: 'Year over year' },
+    { label: 'Analyst consensus', value: fm.analyst_consensus || 'Not available', hint: '' },
+    { label: 'Dividend yield', value: yieldTier || 'None', hint: yieldTier ? '' : 'Does not currently pay a dividend' },
+  ];
 
   return `
-    <ul class="financial-details-list">
-      <li>${escapeHtml(peText)}</li>
-      <li>${escapeHtml(growthText)}</li>
-      <li>${escapeHtml(consensusText)}</li>
-      <li>${escapeHtml(dividendText)}</li>
-    </ul>
+    <dl class="financial-details-list">
+      ${metrics
+        .map(
+          (m) => `
+        <div class="financial-metric">
+          <dt>${escapeHtml(m.label)}</dt>
+          <dd>${escapeHtml(m.value)}${m.hint ? `<span class="financial-metric-hint">${escapeHtml(m.hint)}</span>` : ''}</dd>
+        </div>`
+        )
+        .join('')}
+    </dl>
   `;
 }
 
