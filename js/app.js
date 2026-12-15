@@ -1081,11 +1081,11 @@ function renderFinancialDetails(company) {
     {
       label: 'P/E ratio',
       value: hasPe ? String(fm.pe_ratio) : 'Not meaningful',
-      hint: hasPe ? 'Lower = cheaper relative to earnings' : 'Company is not currently profitable',
+      hint: hasPe ? 'Lower = cheaper' : 'Not currently profitable',
     },
     { label: 'Revenue growth', value: hasGrowth ? `${fm.revenue_growth_yoy_pct}%` : 'Not available', hint: 'Year over year' },
     { label: 'Analyst consensus', value: fm.analyst_consensus || 'Not available', hint: '' },
-    { label: 'Dividend yield', value: yieldTier || 'None', hint: yieldTier ? '' : 'Does not currently pay a dividend' },
+    { label: 'Dividend yield', value: yieldTier || 'None', hint: yieldTier ? '' : 'No dividend paid' },
   ];
 
   return `
